@@ -1,251 +1,155 @@
 import React, { useState } from 'react';
 import { usuarioService } from '../../service/usuarioService';
+import RoleSelector from './RoleSelector';
+import { Field, Modal, usePainelUI } from './ui';
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const forcaSenha = (senha) => {
+  let pontos = 0;
+  if (senha.length >= 8) pontos += 1;
+  if (/[A-Z]/.test(senha) && /[a-z]/.test(senha)) pontos += 1;
+  if (/\d/.test(senha)) pontos += 1;
+  if (/[^A-Za-z0-9]/.test(senha)) pontos += 1;
+  if (senha.length < 6) return { nivel: 0, label: 'Muito curta' };
+  return [
+    { nivel: 1, label: 'Fraca' },
+    { nivel: 1, label: 'Fraca' },
+    { nivel: 2, label: 'Razoável' },
+    { nivel: 3, label: 'Boa' },
+    { nivel: 4, label: 'Forte' }
+  ][pontos];
+};
 
 const CadastroFuncionario = ({ onClose, onSuccess, user }) => {
-  
-  const [funcionario, setFuncionario] = useState({
-    nome: '',
-    email: '',
-    senha: '',
-    confirmarSenha: '',
-    role: 'USER'
-  });
-
+  const { notify } = usePainelUI();
+  const [form, setForm] = useState({ nome: '', email: '', senha: '', confirmarSenha: '', role: 'USER' });
   const [errors, setErrors] = useState({});
-  const [isLoading, setIsLoading] = useState(false);
-  const [success, setSuccess] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [mostrarSenha, setMostrarSenha] = useState(false);
 
-  const isAdmin = user?.role === 'ADMIN';
-
-  // Se não for admin, mostrar mensagem de acesso negado
-  if (!isAdmin) {
+  if (user?.role !== 'ADMIN') {
     return (
-      <div className="funcionario-modal">
-        <div className="funcionario-content">
-          <div className="access-denied">
-            <h3><i className="fas fa-ban token-icon-danger"></i> Acesso Negado</h3>
-            <p>Apenas administradores podem cadastrar funcionários.</p>
-            <p>Seu nível atual: <strong>{user?.role || 'Não definido'}</strong></p>
-            <button onClick={onClose} className="close-btn-access">
-              Fechar
-            </button>
-          </div>
+      <Modal title="Acesso restrito" icon="fa-lock" onClose={onClose} size="sm">
+        <div className="pn-modal__body">
+          <p>Apenas administradores podem cadastrar funcionários.</p>
         </div>
-      </div>
+        <div className="pn-modal__footer">
+          <button type="button" className="pn-btn pn-btn--primary" onClick={onClose}>Entendi</button>
+        </div>
+      </Modal>
     );
   }
 
-  const validateForm = () => {
-    const newErrors = {};
-
-    if (!funcionario.nome.trim()) {
-      newErrors.nome = 'Nome é obrigatório';
-    }
-
-    if (!funcionario.email.trim()) {
-      newErrors.email = 'E-mail é obrigatório';
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(funcionario.email)) {
-      newErrors.email = 'E-mail inválido';
-    }
-
-    if (!funcionario.senha) {
-      newErrors.senha = 'Senha é obrigatória';
-    } else if (funcionario.senha.length < 6) {
-      newErrors.senha = 'Senha deve ter no mínimo 6 caracteres';
-    }
-
-    if (funcionario.senha !== funcionario.confirmarSenha) {
-      newErrors.confirmarSenha = 'Senhas não coincidem';
-    }
-
-    setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
+  const handleChange = (field, value) => {
+    setForm((prev) => ({ ...prev, [field]: value }));
+    if (errors[field]) setErrors((prev) => ({ ...prev, [field]: undefined }));
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    
-    if (!validateForm()) return;
+    const found = {};
+    if (!form.nome.trim()) found.nome = 'Informe o nome completo.';
+    if (!EMAIL_RE.test(form.email.trim())) found.email = 'Informe um e-mail válido.';
+    if (form.senha.length < 6) found.senha = 'A senha precisa ter pelo menos 6 caracteres.';
+    if (form.senha !== form.confirmarSenha) found.confirmarSenha = 'As senhas não coincidem.';
+    setErrors(found);
+    if (Object.keys(found).length) return;
 
-    setIsLoading(true);
-    
+    setSaving(true);
     try {
       const resultado = await usuarioService.criarUsuario({
-        nome: funcionario.nome,
-        email: funcionario.email,
-        senha: funcionario.senha,
-        role: funcionario.role
+        nome: form.nome.trim(),
+        email: form.email.trim(),
+        senha: form.senha,
+        role: form.role
       });
-
-      if (resultado.success) {
-        setSuccess(true);
-        setTimeout(() => {
-          if (onSuccess) {
-            onSuccess();
-          } else {
-            onClose();
-          }
-        }, 2000);
-      }
-      
+      if (!resultado?.success) throw new Error('Não foi possível cadastrar o funcionário.');
+      notify('success', `${form.nome.trim()} já pode acessar o painel com ${form.email.trim()}.`);
+      (onSuccess || onClose)();
     } catch (error) {
-      const errorMessage = error.message || 'Erro ao cadastrar funcionário';
-      setErrors({ submit: errorMessage });
+      setErrors({ submit: error.message || 'Erro ao cadastrar funcionário.' });
     } finally {
-      setIsLoading(false);
+      setSaving(false);
     }
   };
 
-  const handleChange = (field, value) => {
-    setFuncionario(prev => ({ ...prev, [field]: value }));
-    
-    if (errors[field]) {
-      setErrors(prev => ({ ...prev, [field]: '' }));
-    }
-  };
-
-  if (success) {
-    return (
-      <div className="funcionario-modal">
-        <div className="funcionario-content">
-          <div className="success-message">
-            <h3><i className="fas fa-check-circle token-icon-success"></i> Funcionário cadastrado com sucesso!</h3>
-            <p>O novo funcionário foi adicionado ao sistema.</p>
-            <p>Redirecionando...</p>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  const forca = form.senha ? forcaSenha(form.senha) : null;
 
   return (
-    <div className="funcionario-modal">
-      <div className="funcionario-content">
-        <div className="funcionario-header">
-          <h2><i className="fas fa-user-plus"></i> Cadastrar Funcionário</h2>
-          <span className="admin-badge"><i className="fas fa-user-shield"></i> Admin: {user?.nome}</span>
-          <button className="close-btn" onClick={onClose}>&times;</button>
+    <Modal
+      title="Novo funcionário"
+      subtitle="Crie um acesso ao painel para alguém da equipe"
+      icon="fa-user-plus"
+      onClose={onClose}
+      busy={saving}
+    >
+      <form onSubmit={handleSubmit} noValidate>
+        <div className="pn-modal__body pn-stack">
+          {errors.submit && (
+            <div className="pn-alert pn-alert--error" role="alert">
+              <i className="fa-solid fa-circle-exclamation" aria-hidden="true"></i> {errors.submit}
+            </div>
+          )}
+
+          <Field label="Nome completo" htmlFor="nf-nome" required error={errors.nome}>
+            <input id="nf-nome" className="pn-input" value={form.nome} onChange={(e) => handleChange('nome', e.target.value)} placeholder="Ex.: Maria Souza" disabled={saving} autoComplete="off" autoFocus />
+          </Field>
+
+          <Field label="E-mail de acesso" htmlFor="nf-email" required error={errors.email}>
+            <input id="nf-email" type="email" className="pn-input" value={form.email} onChange={(e) => handleChange('email', e.target.value)} placeholder="maria@empresa.com" disabled={saving} autoComplete="off" />
+          </Field>
+
+          <div className="pn-form-grid">
+            <Field label="Senha inicial" htmlFor="nf-senha" required error={errors.senha}>
+              <div className="pn-input-group">
+                <input
+                  id="nf-senha"
+                  type={mostrarSenha ? 'text' : 'password'}
+                  className="pn-input"
+                  value={form.senha}
+                  onChange={(e) => handleChange('senha', e.target.value)}
+                  placeholder="Mínimo 6 caracteres"
+                  disabled={saving}
+                  autoComplete="new-password"
+                />
+                <button type="button" className="pn-input-group__btn" onClick={() => setMostrarSenha((v) => !v)} aria-label={mostrarSenha ? 'Ocultar senha' : 'Mostrar senha'}>
+                  <i className={`fa-regular ${mostrarSenha ? 'fa-eye-slash' : 'fa-eye'}`} aria-hidden="true"></i>
+                </button>
+              </div>
+              {forca && !errors.senha && (
+                <div className={`pn-strength pn-strength--${forca.nivel}`}>
+                  <span /><span /><span /><span />
+                  <small>{forca.label}</small>
+                </div>
+              )}
+            </Field>
+            <Field label="Confirmar senha" htmlFor="nf-confirmar" required error={errors.confirmarSenha}>
+              <input
+                id="nf-confirmar"
+                type={mostrarSenha ? 'text' : 'password'}
+                className="pn-input"
+                value={form.confirmarSenha}
+                onChange={(e) => handleChange('confirmarSenha', e.target.value)}
+                placeholder="Repita a senha"
+                disabled={saving}
+                autoComplete="new-password"
+              />
+            </Field>
+          </div>
+
+          <Field label="Nível de acesso">
+            <RoleSelector value={form.role} onChange={(v) => handleChange('role', v)} disabled={saving} name="nf-role" />
+          </Field>
         </div>
-
-        {errors.submit && (
-          <div className="error-message">
-            <span className="error-icon"><i className="fas fa-exclamation-triangle"></i></span>
-            {errors.submit}
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} className="funcionario-form">
-          <div className="input-group">
-            <label htmlFor="nome">
-              <span className="label-icon"><i className="fas fa-user"></i></span>
-              Nome Completo
-            </label>
-            <input
-              type="text"
-              id="nome"
-              value={funcionario.nome}
-              onChange={(e) => handleChange('nome', e.target.value)}
-              required
-              placeholder="Digite o nome completo do funcionário"
-              className={errors.nome ? 'error' : ''}
-            />
-            {errors.nome && <span className="error-text">{errors.nome}</span>}
-          </div>
-
-          <div className="input-group">
-            <label htmlFor="email">
-              <span className="label-icon"><i className="fas fa-envelope"></i></span>
-              Email Corporativo
-            </label>
-            <input
-              type="email"
-              id="email"
-              value={funcionario.email}
-              onChange={(e) => handleChange('email', e.target.value)}
-              required
-              placeholder="funcionario@empresa.com"
-              className={errors.email ? 'error' : ''}
-            />
-            {errors.email && <span className="error-text">{errors.email}</span>}
-          </div>
-
-          <div className="input-group">
-            <label htmlFor="senha">
-              <span className="label-icon"><i className="fas fa-lock"></i></span>
-              Senha Inicial
-            </label>
-            <input
-              type="password"
-              id="senha"
-              value={funcionario.senha}
-              onChange={(e) => handleChange('senha', e.target.value)}
-              required
-              placeholder="Mínimo 6 caracteres"
-              className={errors.senha ? 'error' : ''}
-            />
-            <small className="helper-text">
-              O funcionário poderá alterar esta senha no primeiro login
-            </small>
-            {errors.senha && <span className="error-text">{errors.senha}</span>}
-          </div>
-
-          <div className="input-group">
-            <label htmlFor="confirmarSenha">
-              <span className="label-icon"><i className="fas fa-key"></i></span>
-              Confirmar Senha
-            </label>
-            <input
-              type="password"
-              id="confirmarSenha"
-              value={funcionario.confirmarSenha}
-              onChange={(e) => handleChange('confirmarSenha', e.target.value)}
-              required
-              placeholder="Confirme a senha"
-              className={errors.confirmarSenha ? 'error' : ''}
-            />
-            {errors.confirmarSenha && <span className="error-text">{errors.confirmarSenha}</span>}
-          </div>
-
-          <div className="input-group">
-            <label htmlFor="role">
-              <span className="label-icon"><i className="fas fa-briefcase"></i></span>
-              Cargo/Função
-            </label>
-            <select
-              id="role"
-              value={funcionario.role}
-              onChange={(e) => handleChange('role', e.target.value)}
-              required
-              className="role-select"
-            >
-              <option value="USER">Funcionário (USER)</option>
-              <option value="ADMIN">Administrador (ADMIN)</option>
-            </select>
-            <small className="helper-text">
-              • <strong>Funcionário:</strong> Pode visualizar produtos e dados básicos<br/>
-              • <strong>Administrador:</strong> Pode cadastrar funcionários e gerenciar tudo
-            </small>
-          </div>
-
-          <div className="form-buttons">
-            <button type="button" onClick={onClose} className="cancel-btn" disabled={isLoading}>
-              <span className="btn-icon"><i className="fas fa-times"></i></span>
-              Cancelar
-            </button>
-            <button type="submit" disabled={isLoading} className="submit-btn">
-              <span className="btn-icon">
-                {isLoading ? (
-                  <i className="fas fa-spinner fa-spin"></i>
-                ) : (
-                  <i className="fas fa-save"></i>
-                )}
-              </span>
-              {isLoading ? 'Cadastrando...' : 'Cadastrar Funcionário'}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+        <div className="pn-modal__footer">
+          <button type="button" className="pn-btn pn-btn--ghost" onClick={onClose} disabled={saving}>Cancelar</button>
+          <button type="submit" className="pn-btn pn-btn--primary" disabled={saving}>
+            {saving ? <><span className="pn-spinner" aria-hidden="true" /> Cadastrando…</> : <><i className="fa-solid fa-user-plus" aria-hidden="true"></i> Cadastrar funcionário</>}
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 };
 

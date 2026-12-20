@@ -1,7 +1,26 @@
 import { supabase } from "../lib/supabase";
+import { processarFotoProduto } from "../utils/processarFotoProduto";
+
+// Nome do bucket público do Supabase Storage onde ficam as fotos dos produtos
+export const BUCKET_FOTOS = process.env.REACT_APP_SUPABASE_BUCKET || 'produtos';
 
 
 export const produtoService = {
+  // Comprime a foto, envia para o Storage e devolve a URL pública
+  async uploadFoto(arquivo) {
+    const blob = await processarFotoProduto(arquivo);
+    if (!blob) throw new Error('Não foi possível processar a foto.');
+
+    const caminho = `${crypto.randomUUID()}.jpg`;
+    const { error } = await supabase.storage
+      .from(BUCKET_FOTOS)
+      .upload(caminho, blob, { contentType: 'image/jpeg', cacheControl: '31536000' });
+
+    if (error) throw error;
+
+    return supabase.storage.from(BUCKET_FOTOS).getPublicUrl(caminho).data.publicUrl;
+  },
+
   async listarProdutos() {
     const { data, error } = await supabase
       .from('produtos')

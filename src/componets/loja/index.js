@@ -1,5 +1,12 @@
 export { default as Header } from './Header';
-export { default as Footer } from './Footer';
-export { default as Catalog } from './Catalog';
-export { default as ProductList } from './ProductList';
+export { default as Hero } from './Hero';
+export { default as ComoFunciona } from './ComoFunciona';
+export { default as ProductFilters } from './ProductFilters';
+export { default as ProductList, ProductListSkeleton } from './ProductList';
 export { default as ProductCard } from './ProductCard';
+export { default as Pagination } from './Pagination';
+export { default as Catalog } from './Catalog';
+export { default as Sobre } from './Sobre';
+export { default as Contato } from './Contato';
+export { default as Footer } from './Footer';
+export { default as Toast } from './Toast';

@@ -75,6 +75,10 @@ async  criarUsuario(novoUsuario) {
       });
 
       if (error) {
+        // status 0 = a requisição nem chegou ao servidor (sem internet / Supabase fora do ar)
+        if (error.status === 0 || error.name === 'AuthRetryableFetchError') {
+          return { success: false, message: 'Sem conexão com o servidor. Verifique sua internet e tente novamente.' };
+        }
         return { success: false, message: 'E-mail ou senha inválidos.' };
       }
 

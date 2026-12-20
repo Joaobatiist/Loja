@@ -2,7 +2,6 @@ import { useState, useEffect, useCallback } from 'react';
 import { produtoService } from '../service/produtoService.js';
 import { usuarioService } from '../service/usuarioService.js';
 import { supabase } from '../lib/supabase.js';
-import { processarFotoProduto } from '../utils/processarFotoProduto.js';
 
 const NOVO_PRODUTO_INICIAL = {
   nome: '',
@@ -17,9 +16,14 @@ export const useDashboardController = () => {
   const [currentPage, setCurrentPage] = useState('dashboard');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isLoggedIn, setIsLoggedIn] = useState(false);
+  // true enquanto verifica se já existe sessão salva (evita "piscar" a tela de login)
+  const [checkingSession, setCheckingSession] = useState(true);
   const [isMobile, setIsMobile] = useState(false);
   const [produtos, setProdutos] = useState([]);
   const [usuarios, setUsuarios] = useState([]);
+  // false até a primeira carga terminar (para mostrar esqueleto em vez de "nenhum item")
+  const [produtosCarregados, setProdutosCarregados] = useState(false);
+  const [usuariosCarregados, setUsuariosCarregados] = useState(false);
   const [showCadastroFuncionario, setShowCadastroFuncionario] = useState(false);
   const [novoProduto, setNovoProduto] = useState(NOVO_PRODUTO_INICIAL);
 
@@ -33,6 +37,8 @@ export const useDashboardController = () => {
       }
     } catch (error) {
       console.error('Erro ao carregar usuários:', error);
+    } finally {
+      setUsuariosCarregados(true);
     }
   }, [user]);
 
@@ -47,6 +53,8 @@ export const useDashboardController = () => {
     } catch (error) {
       console.error('Erro ao carregar produtos:', error);
       setProdutos([]);
+    } finally {
+      setProdutosCarregados(true);
     }
   }, [user]);
 
@@ -63,11 +71,15 @@ export const useDashboardController = () => {
       }
     };
 
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session?.user) {
-        sincronizarSessao(session.user.id);
-      }
-    });
+    supabase.auth
+      .getSession()
+      .then(async ({ data: { session } }) => {
+        if (session?.user) {
+          await sincronizarSessao(session.user.id);
+        }
+      })
+      .catch((error) => console.error('Erro ao verificar sessão:', error))
+      .finally(() => setCheckingSession(false));
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       if (session?.user) {
@@ -141,75 +153,41 @@ export const useDashboardController = () => {
     setIsSidebarOpen(false);
   }, []);
 
-  const handleCadastrarProduto = useCallback(async (e) => {
-    e.preventDefault();
+  // As funções abaixo não mostram alert/confirm: lançam erro ou retornam o resultado,
+  // e a interface decide como avisar o usuário (toasts e diálogos do painel).
+  const handleCadastrarProduto = useCallback(async () => {
+    const nome = novoProduto.nome?.trim();
+    const marca = novoProduto.marca?.trim();
+    const categoria = novoProduto.categoria?.trim();
+    const quantidade = Number(novoProduto.quantidade);
 
-    if (!novoProduto.nome || !novoProduto.marca || !novoProduto.categoria || !novoProduto.quantidade) {
-      alert('Por favor, preencha todos os campos obrigatórios.');
-      return;
+    if (!nome || !marca || !categoria || !Number.isFinite(quantidade) || quantidade < 0) {
+      throw new Error('Preencha nome, marca, categoria e uma quantidade válida.');
     }
 
-    try {
-      const dadosProduto = {
-        nome: novoProduto.nome.trim(),
-        marca: novoProduto.marca.trim(),
-        categoria: novoProduto.categoria,
-        quantidade: Number(novoProduto.quantidade),
-        usuario_id: user.id
-      };
+    const dadosProduto = { nome, marca, categoria, quantidade, usuario_id: user.id };
 
-      if (novoProduto.foto && typeof novoProduto.foto === 'object') {
-        dadosProduto.foto = await processarFotoProduto(novoProduto.foto);
-      }
-
-      const response = await produtoService.criarProduto(dadosProduto);
-
-      if (response) {
-        setNovoProduto(NOVO_PRODUTO_INICIAL);
-
-        const fileInput = document.querySelector('input[type="file"]');
-        if (fileInput) {
-          fileInput.value = '';
-        }
-
-        await carregarProdutos();
-        alert('Produto cadastrado com sucesso!');
-      }
-    } catch (error) {
-      console.error('Erro ao cadastrar produto:', error);
-      alert('Erro ao cadastrar produto: ' + (error.message || 'Erro desconhecido'));
+    if (novoProduto.foto && typeof novoProduto.foto === 'object') {
+      dadosProduto.foto = await produtoService.uploadFoto(novoProduto.foto);
     }
+
+    const criado = await produtoService.criarProduto(dadosProduto);
+    setNovoProduto(NOVO_PRODUTO_INICIAL);
+    await carregarProdutos();
+    return criado;
   }, [novoProduto, carregarProdutos, user]);
 
   const handleDeleteUsuario = useCallback(async (id) => {
-    const usuario = usuarios.find((u) => u.id === id);
-    const nomeUsuario = usuario ? usuario.nome : 'usuário';
-
-    const confirmDelete = window.confirm(
-      `Tem certeza que deseja excluir o usuário "${nomeUsuario}"?\n\nEsta ação não pode ser desfeita.`
-    );
-
-    if (confirmDelete) {
-      try {
-        await usuarioService.deletar(id);
-        await carregarUsuarios();
-        alert(`Usuário "${nomeUsuario}" excluído com sucesso!`);
-      } catch (error) {
-        alert(`Erro ao excluir usuário: ${error.message}`);
-      }
+    if (id === user?.id) {
+      throw new Error('Você não pode excluir o seu próprio usuário.');
     }
-  }, [carregarUsuarios, usuarios]);
+    await usuarioService.deletar(id);
+    await carregarUsuarios();
+  }, [carregarUsuarios, user]);
 
   const handleDeleteProduto = useCallback(async (id) => {
-    if (window.confirm('Tem certeza que deseja excluir este produto?')) {
-      try {
-        await produtoService.deletar(id);
-        await carregarProdutos();
-        alert('Produto excluído com sucesso!');
-      } catch (error) {
-        alert('Erro ao excluir produto. Tente novamente.');
-      }
-    }
+    await produtoService.deletar(id);
+    await carregarProdutos();
   }, [carregarProdutos]);
 
   return {
@@ -219,9 +197,12 @@ export const useDashboardController = () => {
     isSidebarOpen,
     setIsSidebarOpen,
     isLoggedIn,
+    checkingSession,
     isMobile,
     produtos,
     usuarios,
+    produtosCarregados,
+    usuariosCarregados,
     showCadastroFuncionario,
     setShowCadastroFuncionario,
     novoProduto,

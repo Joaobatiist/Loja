@@ -1,187 +1,75 @@
-import React, { useState, useEffect } from 'react';
-import { Pencil, X, Loader2, Save } from 'lucide-react'; // Importação dos novos ícones
+import React, { useState } from 'react';
 import { usuarioService } from '../../service/usuarioService';
+import RoleSelector from './RoleSelector';
+import { Field, Modal, usePainelUI } from './ui';
 
-const EditarUsuarioModal = ({ usuario, onClose, onSuccess }) => {
-  const [formData, setFormData] = useState({
-    nome: '',
-    email: '',
-    role: 'USER'
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const EditarUsuarioModal = ({ usuario, isSelf, onClose, onSuccess }) => {
+  const { notify } = usePainelUI();
+  const [form, setForm] = useState({
+    nome: usuario.nome || '',
+    email: usuario.email || '',
+    role: usuario.role || 'USER'
   });
   const [errors, setErrors] = useState({});
-  const [isLoading, setIsLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
 
-  // Preencher formulário com dados do usuário
-  useEffect(() => {
-    if (usuario) {
-      setFormData({
-        nome: usuario.nome || '',
-        email: usuario.email || '',
-        role: usuario.role || 'USER'
-      });
-    }
-  }, [usuario]);
-
-  // Validação do formulário
-  const validateForm = () => {
-    const newErrors = {};
-
-    if (!formData.nome.trim()) {
-      newErrors.nome = 'Nome é obrigatório';
-    }
-
-    if (!formData.email.trim()) {
-      newErrors.email = 'E-mail é obrigatório';
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email)) {
-      newErrors.email = 'E-mail inválido';
-    }
-
-    if (!['USER', 'ADMIN'].includes(formData.role)) {
-      newErrors.role = 'Role inválido';
-    }
-
-    setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
+  const handleChange = (field, value) => {
+    setForm((prev) => ({ ...prev, [field]: value }));
+    if (errors[field]) setErrors((prev) => ({ ...prev, [field]: undefined }));
   };
 
-  // Submit do formulário
   const handleSubmit = async (e) => {
     e.preventDefault();
-    
-    if (!validateForm()) {
-      return;
-    }
+    const found = {};
+    if (!form.nome.trim()) found.nome = 'Informe o nome.';
+    if (!EMAIL_RE.test(form.email.trim())) found.email = 'Informe um e-mail válido.';
+    setErrors(found);
+    if (Object.keys(found).length) return;
 
-    setIsLoading(true);
-    setErrors({});
-
+    setSaving(true);
     try {
-      await usuarioService.atualizar(usuario.id, formData);
-      
-      if (onSuccess) {
-        onSuccess();
-      }
+      await usuarioService.atualizar(usuario.id, { nome: form.nome.trim(), email: form.email.trim(), role: form.role });
+      notify('success', `Dados de ${form.nome.trim()} atualizados.`);
+      onSuccess?.();
     } catch (error) {
-      console.error("Erro ao atualizar:", error);
-      const errorMessage = error.message || 'Erro ao atualizar usuário';
-      setErrors({ submit: errorMessage });
+      setErrors({ submit: error.message || 'Não foi possível salvar.' });
     } finally {
-      setIsLoading(false);
-    }
-  };
-
-  // Mudança nos inputs
-  const handleChange = (field, value) => {
-    setFormData(prev => ({ ...prev, [field]: value }));
-    
-    if (errors[field]) {
-      setErrors(prev => ({ ...prev, [field]: '' }));
+      setSaving(false);
     }
   };
 
   return (
-    <div className="modal-overlay">
-      <div className="modal-content editar-usuario-modal">
-        <div className="modal-header">
-          <div className="modal-title-wrapper">
-            <Pencil size={20} className="modal-title-icon" />
-            <h3>Editar Usuário</h3>
-          </div>
-          <button 
-            className="close-btn" 
-            onClick={onClose} 
-            aria-label="Fechar modal"
-            disabled={isLoading}
-          >
-            <X size={20} />
-          </button>
-        </div>
-
-        <form onSubmit={handleSubmit} className="editar-usuario-form">
-          {/* Nome */}
-          <div className="form-group">
-            <label htmlFor="nome">Nome Completo</label>
-            <input
-              type="text"
-              id="nome"
-              value={formData.nome}
-              onChange={(e) => handleChange('nome', e.target.value)}
-              placeholder="Digite o nome completo"
-              disabled={isLoading}
-              className={errors.nome ? 'input-error' : ''}
-            />
-            {errors.nome && <span className="error-message">{errors.nome}</span>}
-          </div>
-
-          {/* Email */}
-          <div className="form-group">
-            <label htmlFor="email">E-mail</label>
-            <input
-              type="email"
-              id="email"
-              value={formData.email}
-              onChange={(e) => handleChange('email', e.target.value)}
-              placeholder="Digite o e-mail"
-              disabled={isLoading}
-              className={errors.email ? 'input-error' : ''}
-            />
-            {errors.email && <span className="error-message">{errors.email}</span>}
-          </div>
-
-          {/* Role */}
-          <div className="form-group">
-            <label htmlFor="role">Nível de Acesso</label>
-            <select
-              id="role"
-              value={formData.role}
-              onChange={(e) => handleChange('role', e.target.value)}
-              disabled={isLoading}
-              className={errors.role ? 'input-error' : ''}
-            >
-              <option value="USER">Usuário</option>
-              <option value="ADMIN">Administrador</option>
-            </select>
-            {errors.role && <span className="error-message">{errors.role}</span>}
-          </div>
-
-          {/* Erro geral */}
+    <Modal title="Editar usuário" subtitle={usuario.email} icon="fa-user-pen" onClose={onClose} busy={saving}>
+      <form onSubmit={handleSubmit} noValidate>
+        <div className="pn-modal__body pn-stack">
           {errors.submit && (
-            <div className="error-message error-submit">
-              {errors.submit}
+            <div className="pn-alert pn-alert--error" role="alert">
+              <i className="fa-solid fa-circle-exclamation" aria-hidden="true"></i> {errors.submit}
             </div>
           )}
-
-          {/* Botões de Ação */}
-          <div className="form-actions">
-            <button 
-              type="button" 
-              onClick={onClose}
-              className="btn-secondary"
-              disabled={isLoading}
-            >
-              Cancelar
-            </button>
-            <button 
-              type="submit" 
-              className="btn-primary"
-              disabled={isLoading}
-            >
-              {isLoading ? (
-                <>
-                  <Loader2 size={16} className="animate-spin" />
-                  Salvando...
-                </>
-              ) : (
-                <>
-                  <Save size={16} />
-                  Salvar Alterações
-                </>
-              )}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+          <Field label="Nome completo" htmlFor="eu-nome" required error={errors.nome}>
+            <input id="eu-nome" className="pn-input" value={form.nome} onChange={(e) => handleChange('nome', e.target.value)} disabled={saving} autoComplete="off" />
+          </Field>
+          <Field label="E-mail" htmlFor="eu-email" required error={errors.email}>
+            <input id="eu-email" type="email" className="pn-input" value={form.email} onChange={(e) => handleChange('email', e.target.value)} disabled={saving} autoComplete="off" />
+          </Field>
+          <Field
+            label="Nível de acesso"
+            hint={isSelf ? 'Você não pode alterar o seu próprio nível de acesso.' : undefined}
+          >
+            <RoleSelector value={form.role} onChange={(v) => handleChange('role', v)} disabled={saving || isSelf} name="eu-role" />
+          </Field>
+        </div>
+        <div className="pn-modal__footer">
+          <button type="button" className="pn-btn pn-btn--ghost" onClick={onClose} disabled={saving}>Cancelar</button>
+          <button type="submit" className="pn-btn pn-btn--primary" disabled={saving}>
+            {saving ? <><span className="pn-spinner" aria-hidden="true" /> Salvando…</> : <><i className="fa-solid fa-check" aria-hidden="true"></i> Salvar alterações</>}
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 };
 

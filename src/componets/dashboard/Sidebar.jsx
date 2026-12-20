@@ -1,82 +1,91 @@
 import React from 'react';
+import { Link } from 'react-router-dom';
+import { Avatar } from './ui';
 
-const Sidebar = ({ user, currentPage, setCurrentPage, isSidebarOpen, setIsSidebarOpen, handleLogout }) => {
-  // Substituídos os emojis por classes de ícones do Font Awesome nas listas de navegação
-  const menuItems = user?.role === 'ADMIN' ? [
-    { id: 'dashboard', icon: 'fas fa-home', label: 'Dashboard' },
-    { id: 'cadastrar-produto', icon: 'fas fa-box-open', label: 'Cadastrar Produto' },
-    { id: 'gerenciar-produtos', icon: 'fas fa-list-alt', label: 'Gerenciar Produtos' },
-    { id: 'gerenciar-usuarios', icon: 'fas fa-users', label: 'Gerenciar Usuários' },
-    { id: 'voltar-para-loja', icon: 'fas fa-shopping-cart', label: 'Voltar para Loja', action: () => { window.location.href = '/' } },
-    { id: 'sair', icon: 'fas fa-sign-out-alt', label: 'Sair', action: handleLogout }
-  ] : [
-    { id: 'dashboard', icon: 'fas fa-home', label: 'Dashboard' },
-    { id: 'cadastrar-produto', icon: 'fas fa-box-open', label: 'Cadastrar Produto' },
-    { id: 'gerenciar-produtos', icon: 'fas fa-list-alt', label: 'Gerenciar Produtos' },
-    { id: 'voltar-para-loja', icon: 'fas fa-shopping-cart', label: 'Voltar para Loja', action: () => { window.location.href = '/' } },
-    { id: 'sair', icon: 'fas fa-sign-out-alt', label: 'Sair', action: handleLogout }
-  ];
+export const NAV_SECTIONS = [
+  {
+    title: 'Geral',
+    items: [{ id: 'dashboard', icon: 'fa-gauge-high', label: 'Visão geral' }]
+  },
+  {
+    title: 'Catálogo',
+    items: [
+      { id: 'cadastrar-produto', icon: 'fa-square-plus', label: 'Cadastrar produto' },
+      { id: 'gerenciar-produtos', icon: 'fa-boxes-stacked', label: 'Produtos' }
+    ]
+  },
+  {
+    title: 'Administração',
+    adminOnly: true,
+    items: [{ id: 'gerenciar-usuarios', icon: 'fa-users', label: 'Usuários' }]
+  }
+];
 
-  const handleItemClick = (item) => {
-    if (item.action) {
-      item.action();
-    } else {
-      setCurrentPage(item.id);
-      // Fechar sidebar em mobile após clique
-      if (window.innerWidth < 1024) {
-        setIsSidebarOpen(false);
-      }
-    }
+const Sidebar = ({ user, currentPage, setCurrentPage, isSidebarOpen, setIsSidebarOpen, isMobile, handleLogout, produtosCount }) => {
+  const isAdmin = user?.role === 'ADMIN';
+
+  const go = (id) => {
+    setCurrentPage(id);
+    if (isMobile) setIsSidebarOpen(false);
   };
 
   return (
-    <div className={`sidebar ${isSidebarOpen ? 'open' : 'collapsed'}`}>
-      <div className="sidebar-header">
-        <img src="/img/logo.png" alt="LimpaTech" className="sidebar-logo" />
+    <aside className={`pn-sidebar ${isSidebarOpen ? 'is-open' : ''}`} aria-label="Menu do painel">
+      <div className="pn-sidebar__brand">
+        <span className="pn-sidebar__logo"><img src="/img/logo.png" alt="" /></span>
         <div>
-          <h3 className="sidebar-title">LimpaTech</h3>
+          <strong>Limpa<span>Tech</span></strong>
+          <small>Painel administrativo</small>
         </div>
-      </div>
-      
-      <nav className="sidebar-nav">
-        {menuItems.map(item => (
-          <button
-            key={item.id}
-            className={`sidebar-item ${currentPage === item.id ? 'active' : ''}`}
-            onClick={() => handleItemClick(item)}
-          >
-            <span className="sidebar-icon">
-              <i className={item.icon}></i>
-            </span>
-            <span className="sidebar-label">{item.label}</span>
+        {isMobile && (
+          <button type="button" className="pn-icon-btn pn-icon-btn--onDark" onClick={() => setIsSidebarOpen(false)} aria-label="Fechar menu">
+            <i className="fa-solid fa-xmark" aria-hidden="true"></i>
           </button>
-        ))}
-      </nav>
-      
-      <div className="sidebar-footer">
-        {user ? (
-          <div className="user-info">
-            <div className="user-avatar">
-              <i className="fas fa-user-circle"></i>
-            </div>
-            <div className="user-details">
-              <p className="user-name">{user.nome || 'Usuário'}</p>
-              <p className="user-role">{user.role === 'ADMIN' ? 'Administrador' : 'Usuário'}</p>
-            </div>
-          </div>
-        ) : (
-          <div className="user-info">
-            <div className="user-avatar">
-              <i className="fas fa-spinner fa-spin"></i>
-            </div>
-            <div className="user-details">
-              <p className="user-name">Carregando...</p>
-              <p className="user-role">-</p>
-            </div>
-          </div>
         )}
       </div>
-    </div>
+
+      <nav className="pn-sidebar__nav">
+        {NAV_SECTIONS.filter((s) => !s.adminOnly || isAdmin).map((section) => (
+          <div key={section.title} className="pn-sidebar__section">
+            <p className="pn-sidebar__title">{section.title}</p>
+            {section.items.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className={`pn-sidebar__item ${currentPage === item.id ? 'is-active' : ''}`}
+                onClick={() => go(item.id)}
+                aria-current={currentPage === item.id ? 'page' : undefined}
+              >
+                <i className={`fa-solid ${item.icon}`} aria-hidden="true"></i>
+                <span>{item.label}</span>
+                {item.id === 'gerenciar-produtos' && produtosCount > 0 && (
+                  <span className="pn-sidebar__count">{produtosCount}</span>
+                )}
+              </button>
+            ))}
+          </div>
+        ))}
+
+        <div className="pn-sidebar__section">
+          <p className="pn-sidebar__title">Loja</p>
+          <Link className="pn-sidebar__item" to="/">
+            <i className="fa-solid fa-store" aria-hidden="true"></i>
+            <span>Voltar para a loja</span>
+          </Link>
+        </div>
+      </nav>
+
+      <div className="pn-sidebar__user">
+        <Avatar nome={user?.nome || user?.email} size={38} />
+        <div className="pn-sidebar__user-info">
+          <strong>{user?.nome || 'Usuário'}</strong>
+          <span>{isAdmin ? 'Administrador' : 'Funcionário'}</span>
+        </div>
+        <button type="button" className="pn-icon-btn pn-icon-btn--onDark" onClick={handleLogout} title="Sair" aria-label="Sair do painel">
+          <i className="fa-solid fa-arrow-right-from-bracket" aria-hidden="true"></i>
+        </button>
+      </div>
+    </aside>
   );
 };
 

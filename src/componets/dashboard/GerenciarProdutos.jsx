@@ -1,284 +1,214 @@
-import React, { useState, useMemo } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import EditarProdutoModal from './EditarProdutoModal';
+import {
+  EmptyState, Pagination, ProductThumb, usePainelUI,
+  formatarData, normalizar, valoresUnicos, ESTOQUE_BAIXO
+} from './ui';
 
-const GerenciarProdutos = ({ produtos, onDeleteProduto, onProdutoUpdated }) => {
+const POR_PAGINA = 12;
+
+const ORDENACOES = {
+  recentes: { label: 'Mais recentes', fn: (a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0) },
+  nome: { label: 'Nome (A–Z)', fn: (a, b) => (a.nome || '').localeCompare(b.nome || '', 'pt-BR') },
+  estoque: { label: 'Menor estoque', fn: (a, b) => Number(a.quantidade) - Number(b.quantidade) }
+};
+
+const StockBadge = ({ quantidade }) => {
+  const q = Number(quantidade);
+  if (q === 0) return <span className="pn-badge pn-badge--danger">Esgotado</span>;
+  if (q <= ESTOQUE_BAIXO) return <span className="pn-badge pn-badge--amber">{q} un. · baixo</span>;
+  return <span className="pn-badge pn-badge--green">{q} un.</span>;
+};
+
+const GerenciarProdutos = ({ produtos, carregado, onDeleteProduto, onProdutoUpdated, onNavigate }) => {
+  const { notify, confirm } = usePainelUI();
   const [produtoEditando, setProdutoEditando] = useState(null);
-  
-  // Estados para pesquisa e paginação
-  const [termoPesquisa, setTermoPesquisa] = useState('');
-  const [paginaAtual, setPaginaAtual] = useState(1);
-  const itensPorPagina = 10;
+  const [busca, setBusca] = useState('');
+  const [categoria, setCategoria] = useState('');
+  const [ordem, setOrdem] = useState('recentes');
+  const [pagina, setPagina] = useState(1);
+  const [excluindo, setExcluindo] = useState(null);
+  const buscaAdiada = useDeferredValue(busca);
 
-  const handleEditarProduto = (produto) => {
-    setProdutoEditando(produto);
-  };
+  const categorias = useMemo(() => valoresUnicos(produtos, 'categoria'), [produtos]);
 
-  const handleExcluirProduto = (produto) => {
-    const confirmDelete = window.confirm(
-      `Tem certeza que deseja excluir o produto "${produto.nome}"?\n\nEsta ação não pode ser desfeita.`
-    );
-    
-    if (confirmDelete) {
-      onDeleteProduto(produto.id);
-      if (produtosFiltrados.length === 1 && paginaAtual > 1) {
-        setPaginaAtual(prev => prev - 1);
-      }
-    }
-  };
+  const filtrados = useMemo(() => {
+    const termo = normalizar(buscaAdiada);
+    return produtos
+      .filter((p) => !categoria || normalizar(p.categoria) === normalizar(categoria))
+      .filter((p) => !termo || normalizar(`${p.nome} ${p.marca} ${p.categoria}`).includes(termo))
+      .sort(ORDENACOES[ordem].fn);
+  }, [produtos, buscaAdiada, categoria, ordem]);
 
-  const handleCloseModal = () => {
-    setProdutoEditando(null);
-  };
+  const totalPaginas = Math.max(Math.ceil(filtrados.length / POR_PAGINA), 1);
+  useEffect(() => { setPagina(1); }, [buscaAdiada, categoria, ordem]);
+  useEffect(() => { if (pagina > totalPaginas) setPagina(totalPaginas); }, [pagina, totalPaginas]);
 
-  const handleProdutoUpdated = () => {
-    onProdutoUpdated();
-    setProdutoEditando(null);
-  };
+  const visiveis = filtrados.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA);
+  const filtrosAtivos = Boolean(busca || categoria);
 
-  const formatarData = (dataString) => {
-    if (!dataString) return 'Não definida';
-    try {
-      const data = new Date(dataString);
-      return data.toLocaleDateString('pt-BR');
-    } catch {
-      return dataString;
-    }
-  };
-
-  const produtosFiltrados = useMemo(() => {
-    return produtos.filter(produto => {
-      const busca = termoPesquisa.toLowerCase().trim();
-      if (!busca) return true;
-
-      return (
-        produto.nome?.toLowerCase().includes(busca) ||
-        produto.marca?.toLowerCase().includes(busca) ||
-        produto.categoria?.toLowerCase().includes(busca)
-      );
+  const handleExcluir = async (produto) => {
+    const ok = await confirm({
+      title: 'Excluir produto?',
+      message: `"${produto.nome}" será removido do catálogo e da loja. Esta ação não pode ser desfeita.`,
+      confirmLabel: 'Excluir produto',
+      danger: true
     });
-  }, [produtos, termoPesquisa]);
+    if (!ok) return;
 
-  const totalPaginas = Math.ceil(produtosFiltrados.length / itensPorPagina) || 1;
-
-  const produtosPaginados = useMemo(() => {
-    const indexInicial = (paginaAtual - 1) * itensPorPagina;
-    const indexFinal = indexInicial + itensPorPagina;
-    return produtosFiltrados.slice(indexInicial, indexFinal);
-  }, [produtosFiltrados, paginaAtual]);
-
-  const handlePesquisaChange = (e) => {
-    setTermoPesquisa(e.target.value);
-    setPaginaAtual(1);
+    setExcluindo(produto.id);
+    try {
+      await onDeleteProduto(produto.id);
+      notify('success', `"${produto.nome}" foi excluído.`);
+    } catch (error) {
+      notify('error', error.message || 'Não foi possível excluir o produto.');
+    } finally {
+      setExcluindo(null);
+    }
   };
 
-  // Estilos base para os botões seguindo a identidade da sua loja
-  const estiloBotaoLoja = {
-    padding: '12px 28px',
-    borderRadius: '14px',
-    border: 'none',
-    fontSize: '1rem',
-    fontWeight: '600',
-    cursor: 'pointer',
-    transition: 'all 0.2s ease',
-    display: 'flex',
-    alignItems: 'center',
-    gap: '6px',
-    fontFamily: 'inherit'
-  };
+  const limparFiltros = () => { setBusca(''); setCategoria(''); };
+
+  const renderAcoes = (produto, labels = false) => (
+    <div className="pn-row-actions">
+      <button type="button" className="pn-icon-btn" onClick={() => setProdutoEditando(produto)} title="Editar" aria-label={`Editar ${produto.nome}`}>
+        <i className="fa-regular fa-pen-to-square" aria-hidden="true"></i>{labels && <span>Editar</span>}
+      </button>
+      <button
+        type="button"
+        className="pn-icon-btn pn-icon-btn--danger"
+        onClick={() => handleExcluir(produto)}
+        disabled={excluindo === produto.id}
+        title="Excluir"
+        aria-label={`Excluir ${produto.nome}`}
+      >
+        {excluindo === produto.id ? <span className="pn-spinner pn-spinner--dark" aria-hidden="true" /> : <i className="fa-regular fa-trash-can" aria-hidden="true"></i>}
+        {labels && <span>Excluir</span>}
+      </button>
+    </div>
+  );
 
   return (
-    <div className="gerenciar-produtos">
-      <h2 className="component-title"><i className="fas fa-boxes"></i> Gerenciar Produtos</h2>
-      
-      {/* BARRA DE PESQUISA */}
-      <div className="search-container" style={{ marginBottom: '20px', position: 'relative' }}>
-        <div className="search-input-wrapper" style={{ display: 'flex', alignItems: 'center', backgroundColor: '#fff', border: '1px solid #ccc', borderRadius: '8px', padding: '10px 15px' }}>
-          <i className="fas fa-search" style={{ color: '#888', marginRight: '10px' }}></i>
-          <input
-            type="text"
-            placeholder="Buscar por nome, marca ou categoria..."
-            value={termoPesquisa}
-            onChange={handlePesquisaChange}
-            style={{ border: 'none', width: '100%', outline: 'none', fontSize: '1rem' }}
+    <div className="pn-page">
+      <section className="pn-card pn-card--flush">
+        <div className="pn-toolbar">
+          <div className="pn-search">
+            <i className="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+            <input
+              type="search"
+              value={busca}
+              onChange={(e) => setBusca(e.target.value)}
+              placeholder="Buscar por nome, marca ou categoria…"
+              aria-label="Buscar produtos"
+            />
+            {busca && (
+              <button type="button" onClick={() => setBusca('')} aria-label="Limpar busca">
+                <i className="fa-solid fa-xmark" aria-hidden="true"></i>
+              </button>
+            )}
+          </div>
+          <select className="pn-select" value={categoria} onChange={(e) => setCategoria(e.target.value)} aria-label="Filtrar por categoria">
+            <option value="">Todas as categorias</option>
+            {categorias.map((c) => <option key={c.valor} value={c.valor}>{c.valor} ({c.total})</option>)}
+          </select>
+          <select className="pn-select" value={ordem} onChange={(e) => setOrdem(e.target.value)} aria-label="Ordenar">
+            {Object.entries(ORDENACOES).map(([k, o]) => <option key={k} value={k}>{o.label}</option>)}
+          </select>
+          <button type="button" className="pn-btn pn-btn--primary pn-toolbar__cta" onClick={() => onNavigate('cadastrar-produto')}>
+            <i className="fa-solid fa-plus" aria-hidden="true"></i> Novo produto
+          </button>
+        </div>
+
+        {!carregado ? (
+          <div className="pn-table-skeleton">{Array.from({ length: 6 }, (_, i) => <div key={i} className="pn-shimmer" />)}</div>
+        ) : produtos.length === 0 ? (
+          <EmptyState
+            icon="fa-box-open"
+            title="Nenhum produto cadastrado"
+            text="Comece adicionando o primeiro item do catálogo."
+            action={<button type="button" className="pn-btn pn-btn--primary" onClick={() => onNavigate('cadastrar-produto')}>Cadastrar produto</button>}
           />
-          {termoPesquisa && (
-            <button 
-              onClick={() => { setTermoPesquisa(''); setPaginaAtual(1); }} 
-              style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: '#999' }}
-            >
-              <i className="fas fa-times-circle"></i>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {produtosFiltrados.length === 0 ? (
-        <div className="empty-state">
-          <i className="fas fa-search-minus empty-state-icon" style={{ fontSize: '3rem', marginBottom: '15px', color: '#ccc' }}></i>
-          <p>Nenhum resultado encontrado para a sua busca.</p>
-          <p>Tente digitar outros termos ou limpe o campo de pesquisa.</p>
-        </div>
-      ) : (
-        <>
-          {/* Tabela para desktop e tablet */}
-          <div className="produtos-table">
-            <table>
-              <thead>
-                <tr>
-                  <th>Foto</th>
-                  <th>Nome</th>
-                  <th>Marca</th>
-                  <th>Categoria</th>
-                  <th>Quantidade</th>
-                  <th>Data</th>
-                  <th>Ações</th>
-                </tr>
-              </thead>
-              <tbody>
-                {produtosPaginados.map((produto, index) => (
-                  <tr key={produto.id || `produto-${index}`}>
-                    <td>
-                      {produto.foto ? (
-                        <img 
-                          src={produto.foto} 
-                          alt={produto.nome}
-                          className="produto-thumb"
-                          onError={(e) => { e.target.style.display = 'none'; }}
-                        />
-                      ) : (
-                        <div className="produto-no-image">
-                          <i className="fas fa-box"></i>
-                        </div>
-                      )}
-                    </td>
-                    <td>{produto.nome}</td>
-                    <td>{produto.marca}</td>
-                    <td>{produto.categoria}</td>
-                    <td>{produto.quantidade}</td>
-                    <td>{formatarData(produto.dataCadastro || produto.created_at)}</td>
-                    <td>
-                      <div className="action-buttons">
-                        <button
-                          className="edit-button"
-                          onClick={() => handleEditarProduto(produto)}
-                          title="Editar produto"
-                        >
-                          <i className="fas fa-edit"></i>
-                        </button>
-                        <button
-                          className="delete-button"
-                          onClick={() => handleExcluirProduto(produto)}
-                          title="Excluir produto"
-                        >
-                          <i className="fas fa-trash-alt"></i>
-                        </button>
-                      </div>
-                    </td>
+        ) : filtrados.length === 0 ? (
+          <EmptyState
+            icon="fa-magnifying-glass"
+            title="Nenhum resultado"
+            text="Nenhum produto corresponde aos filtros aplicados."
+            action={<button type="button" className="pn-btn pn-btn--ghost" onClick={limparFiltros}>Limpar filtros</button>}
+          />
+        ) : (
+          <>
+            <div className="pn-table-wrap">
+              <table className="pn-table">
+                <thead>
+                  <tr>
+                    <th>Produto</th>
+                    <th>Categoria</th>
+                    <th>Estoque</th>
+                    <th className="pn-col-date">Cadastro</th>
+                    <th className="pn-th-actions"><span className="pn-sr-only">Ações</span></th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          {/* Cards para visualização Mobile */}
-          <div className="produtos-cards">
-            {produtosPaginados.map((produto, index) => (
-              <div key={produto.id || `produto-card-${index}`} className="produto-card">
-                <div className="produto-card-header">
-                  {produto.foto ? (
-                    <div className="produto-card-image">
-                      <img 
-                        src={produto.foto} 
-                        alt={produto.nome}
-                        onError={(e) => { e.target.style.display = 'none'; }}
-                      />
-                    </div>
-                  ) : (
-                    <div className="produto-card-no-image" style={{ padding: '10px', fontSize: '1.5rem', color: '#ccc' }}>
-                      <i className="fas fa-box"></i>
-                    </div>
-                  )}
-                  <div className="produto-card-info">
-                    <h4>{produto.nome}</h4>
-                    <p><strong>Marca:</strong> {produto.marca}</p>
-                    <p><strong>Categoria:</strong> {produto.categoria}</p>
-                    <p><strong>Quantidade:</strong> {produto.quantidade}</p>
-                    <p><strong>Data:</strong> {formatarData(produto.dataCadastro || produto.created_at)}</p>
-                  </div>
-                </div>
-                <div className="produto-card-actions">
-                  <button
-                    className="edit-button"
-                    onClick={() => handleEditarProduto(produto)}
-                    title="Editar produto"
-                  >
-                    <i className="fas fa-edit"></i> Editar
-                  </button>
-                  <button
-                    className="delete-button"
-                    onClick={() => handleExcluirProduto(produto)}
-                    title="Excluir produto"
-                  >
-                    <i className="fas fa-trash-alt"></i> Excluir
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {/* BLOCK DE PAGINAÇÃO IGUAL À SUA LOJA */}
-          <div className="shop-pagination-container" style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '30px', marginTop: '30px', padding: '10px 0', fontFamily: 'sans-serif' }}>
-            
-            {/* Botão Anterior */}
-            <button
-              onClick={() => setPaginaAtual(prev => Math.max(prev - 1, 1))}
-              disabled={paginaAtual === 1}
-              style={{ 
-                ...estiloBotaoLoja, 
-                backgroundColor: paginaAtual === 1 ? '#e9ecef' : '#fff', // Cor cinza suave da foto quando desativado
-                color: paginaAtual === 1 ? '#adb5bd' : '#2b5c9c', // Ajuste para o tom azul ou cinza de texto correspondente
-                boxShadow: paginaAtual === 1 ? 'none' : '0 2px 4px rgba(0,0,0,0.05)',
-                cursor: paginaAtual === 1 ? 'not-allowed' : 'pointer'
-              }}
-            >
-              ← Anterior
-            </button>
-
-            {/* Texto Centralizado */}
-            <div style={{ textAlign: 'center', userSelect: 'none' }}>
-              <div style={{ fontSize: '1.1rem', fontWeight: 'bold', color: '#212529', marginBottom: '4px' }}>
-                Página {paginaAtual} de {totalPaginas}
-              </div>
-              <div style={{ fontSize: '0.9rem', color: '#6c757d' }}>
-                ({produtosFiltrados.length} produtos)
-              </div>
+                </thead>
+                <tbody>
+                  {visiveis.map((p) => (
+                    <tr key={p.id}>
+                      <td>
+                        <div className="pn-cell-product">
+                          <ProductThumb src={p.foto} alt={p.nome} />
+                          <div>
+                            <strong>{p.nome}</strong>
+                            <span>{p.marca}</span>
+                          </div>
+                        </div>
+                      </td>
+                      <td><span className="pn-tag">{p.categoria}</span></td>
+                      <td><StockBadge quantidade={p.quantidade} /></td>
+                      <td className="pn-muted pn-col-date">{formatarData(p.created_at)}</td>
+                      <td>{renderAcoes(p)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
 
-            {/* Botão Próximo */}
-            <button
-              onClick={() => setPaginaAtual(prev => Math.min(prev + 1, totalPaginas))}
-              disabled={paginaAtual === totalPaginas}
-              style={{ 
-                ...estiloBotaoLoja, 
-                backgroundColor: paginaAtual === totalPaginas ? '#e9ecef' : '#2264ab', // Azul escuro idêntico ao da imagem
-                color: paginaAtual === totalPaginas ? '#adb5bd' : '#fff',
-                boxShadow: paginaAtual === totalPaginas ? 'none' : '0 4px 6px rgba(34, 100, 171, 0.2)',
-                cursor: paginaAtual === totalPaginas ? 'not-allowed' : 'pointer'
-              }}
-            >
-              Próximo →
-            </button>
+            <ul className="pn-mobile-list">
+              {visiveis.map((p) => (
+                <li key={p.id} className="pn-mobile-item">
+                  <ProductThumb src={p.foto} alt={p.nome} size={56} />
+                  <div className="pn-mobile-item__main">
+                    <strong>{p.nome}</strong>
+                    <span>{p.marca} · {p.categoria}</span>
+                    <StockBadge quantidade={p.quantidade} />
+                  </div>
+                  {renderAcoes(p)}
+                </li>
+              ))}
+            </ul>
 
-          </div>
-        </>
-      )}
-      
-      {/* Modal de edição */}
+            <div className="pn-card__footer">
+              {filtrosAtivos && (
+                <button type="button" className="pn-link" onClick={limparFiltros}>
+                  <i className="fa-solid fa-filter-circle-xmark" aria-hidden="true"></i> Limpar filtros
+                </button>
+              )}
+              <Pagination
+                page={pagina}
+                totalPages={totalPaginas}
+                totalItems={filtrados.length}
+                pageSize={POR_PAGINA}
+                onChange={setPagina}
+                itemLabel={filtrados.length === 1 ? 'produto' : 'produtos'}
+              />
+            </div>
+          </>
+        )}
+      </section>
+
       {produtoEditando && (
         <EditarProdutoModal
           produto={produtoEditando}
-          onClose={handleCloseModal}
-          onProdutoUpdated={handleProdutoUpdated}
+          produtos={produtos}
+          onClose={() => setProdutoEditando(null)}
+          onProdutoUpdated={() => { onProdutoUpdated(); setProdutoEditando(null); }}
         />
       )}
     </div>
